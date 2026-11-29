@@ -25,6 +25,17 @@ node scripts/pokemon/buildItems.mjs
 - 実行後、`scripts/pokemon/buildReport.md` に検証レポートが出ます。
 - 除外する姿・ラベルの上書き・分類の補完は `scripts/pokemon/buildRules.json`、PokeAPI に無いデータの手入力は `scripts/pokemon/manualItems.json` に書きます。
 
+## ランダムパーティのデータ生成
+
+ソフトごとの地方図鑑と進化系統・伝説/幻の情報から `works/pokemon/party.json` を作ります。`items.json` を作り直したあとにも実行してください。
+
+```bash
+node scripts/pokemon/buildParty.mjs
+```
+
+- 対象ソフト・御三家・リージョンフォームの対応は、スクリプト冒頭の `gameList` に書きます。
+- pokeapi.co に繋がらない環境では `--mirror` を付けると、GitHub 上の PokeAPI/api-data（静的ミラー）から取得します。
+
 ## 公開前にバージョンを更新する
 
 GitHub Pages はファイルごとに10分キャッシュされるため、更新直後に新旧のファイルが混ざってエラーになることがあります。公開する変更をコミットする前に、次を実行して `index.html` のバージョン（`?v=`）を更新してください。

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja" data-version="202611090028">
+<html lang="ja" data-version="202611290931">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -15,22 +15,24 @@
   <meta name="apple-mobile-web-app-title" content="RandomDex">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <!-- ?v= は scripts/bumpVersion.mjs で更新する（古いファイルがキャッシュから混ざらないようにするため） -->
-  <link rel="stylesheet" href="./css/style.css?v=202611090028">
+  <link rel="stylesheet" href="./css/style.css?v=202611290931">
   <script type="importmap">
     {
       "imports": {
-        "./js/app.js": "./js/app.js?v=202611090028",
-        "./js/roulette.js": "./js/roulette.js?v=202611090028",
-        "./js/detailView.js": "./js/detailView.js?v=202611090028",
-        "./js/imageSwitcher.js": "./js/imageSwitcher.js?v=202611090028",
-        "./js/filter.js": "./js/filter.js?v=202611090028",
-        "./js/listView.js": "./js/listView.js?v=202611090028",
-        "./js/history.js": "./js/history.js?v=202611090028",
-        "./js/historyView.js": "./js/historyView.js?v=202611090028"
+        "./js/app.js": "./js/app.js?v=202611290931",
+        "./js/roulette.js": "./js/roulette.js?v=202611290931",
+        "./js/detailView.js": "./js/detailView.js?v=202611290931",
+        "./js/imageSwitcher.js": "./js/imageSwitcher.js?v=202611290931",
+        "./js/filter.js": "./js/filter.js?v=202611290931",
+        "./js/listView.js": "./js/listView.js?v=202611290931",
+        "./js/history.js": "./js/history.js?v=202611290931",
+        "./js/historyView.js": "./js/historyView.js?v=202611290931",
+        "./js/party.js": "./js/party.js?v=202611290931",
+        "./js/partyView.js": "./js/partyView.js?v=202611290931"
       }
     }
   </script>
-  <script type="module" src="./js/app.js?v=202611090028"></script>
+  <script type="module" src="./js/app.js?v=202611290931"></script>
 </head>
 <body data-view="draw">
   <header class="appHeader">
@@ -52,6 +54,11 @@
 
   <!-- 抽選画面 -->
   <main class="appMain" id="drawView" data-state="idle">
+    <!-- 1体の抽選とパーティの切り替え（workConfig.json に party がある作品だけ表示） -->
+    <nav class="listTabs modeTabs" aria-label="抽選の切り替え" hidden>
+      <a class="listTab isCurrent" href="#" aria-current="page">1体</a>
+      <a class="listTab" href="#party">パーティ</a>
+    </nav>
     <section class="imageArea" aria-live="polite">
       <div class="imageFrame" id="imageFrame">
         <div class="placeholder" id="placeholder" aria-hidden="true">？</div>
@@ -69,6 +76,16 @@
     </section>
 
     <p class="errorMessage" id="errorMessage" hidden></p>
+  </main>
+
+  <!-- パーティ画面 -->
+  <main class="appMain" id="partyView" hidden>
+    <!-- 1体の抽選とパーティの切り替え（workConfig.json に party がある作品だけ表示） -->
+    <nav class="listTabs modeTabs" aria-label="抽選の切り替え" hidden>
+      <a class="listTab" href="#">1体</a>
+      <a class="listTab isCurrent" href="#party" aria-current="page">パーティ</a>
+    </nav>
+    <div id="partyContent"></div>
   </main>
 
   <!-- 一覧画面 -->
@@ -122,6 +139,10 @@
 
   <footer class="actionBar" id="actionBar">
     <button class="mainButton" id="mainButton" type="button" disabled>START</button>
+  </footer>
+
+  <footer class="actionBar" id="partyActionBar" hidden>
+    <button class="mainButton partyButton" id="partyButton" type="button" disabled>パーティを選ぶ</button>
   </footer>
 </body>
 </html>

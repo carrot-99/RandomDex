@@ -3,6 +3,7 @@
 //   （なし）        抽選画面：待機中・抽選中・結果表示
 //   #list           一覧画面
 //   #history        抽選履歴画面
+//   #party          パーティ画面（workConfig.json に party がある作品だけ）
 //   #item/<id>      詳細画面（一覧・履歴から開く）
 import { createRoulette } from './roulette.js';
 import { renderDetail } from './detailView.js';
@@ -11,6 +12,7 @@ import { createFilterPanel, filterItems, loadSelections, saveSelections, countAc
 import { createListView } from './listView.js';
 import { loadHistory, addHistory, clearHistory } from './history.js';
 import { createHistoryView } from './historyView.js';
+import { createPartyView } from './partyView.js';
 
 const byId = (id) => document.getElementById(id);
 
@@ -57,13 +59,19 @@ const elements = {
   itemViewName: byId('itemViewName'),
   itemViewSubName: byId('itemViewSubName'),
   itemViewDetailList: byId('itemViewDetailList'),
+  // パーティ画面
+  partyView: byId('partyView'),
+  partyContent: byId('partyContent'),
+  partyActionBar: byId('partyActionBar'),
+  partyButton: byId('partyButton'),
+  modeTabs: [...document.querySelectorAll('.modeTabs')],
 };
 
 // 決定後、シルエットのまま止めてからカラーにするまでの時間
 const revealDelayMs = 450;
 
 const state = {
-  view: 'draw', // draw | list | history | item
+  view: 'draw', // draw | party | list | history | item
   phase: 'idle', // idle | drawing | stopping | result
   workConfig: null,
   items: [],
@@ -74,10 +82,13 @@ const state = {
   // 詳細の「戻る」の行き先
   lastListView: 'list',
   currentItem: null,
+  // パーティの選出中
+  partyBusy: false,
 };
 
 let listView = null;
 let historyView = null;
+let partyView = null;
 
 // index.html の data-version を付けて、データも公開ファイルと同じ版を読む
 const assetVersion = document.documentElement.dataset.version ?? '';
@@ -190,12 +201,22 @@ function setPhase(phase) {
   elements.mainButton.dataset.phase = phase;
   elements.mainButton.textContent = phase === 'drawing' || phase === 'stopping' ? 'STOP' : 'START';
   elements.mainButton.disabled = state.targetItems.length === 0 || phase === 'stopping';
-  // 抽選中は対象が変わらないよう、絞り込みと画面切り替えをできなくする
-  const busy = phase === 'drawing' || phase === 'stopping';
+  updateBusy();
+}
+
+function isBusy() {
+  return state.phase === 'drawing' || state.phase === 'stopping' || state.partyBusy;
+}
+
+// 抽選中は対象が変わらないよう、絞り込みと画面切り替えをできなくする
+function updateBusy() {
+  const busy = isBusy();
   elements.filterButton.disabled = !state.workConfig || busy;
   elements.workSelect.disabled = busy;
-  elements.viewSwitchButton.classList.toggle('isDisabled', busy);
-  elements.viewSwitchButton.setAttribute('aria-disabled', String(busy));
+  for (const link of [elements.viewSwitchButton, ...elements.modeTabs.flatMap((tabs) => [...tabs.children])]) {
+    link.classList.toggle('isDisabled', busy);
+    link.setAttribute('aria-disabled', String(busy));
+  }
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -290,6 +311,7 @@ function parseHash() {
   const hash = decodeURIComponent(location.hash.replace(/^#/, ''));
   if (hash === 'list') return { view: 'list' };
   if (hash === 'history') return { view: 'history' };
+  if (hash === 'party') return { view: partyView ? 'party' : 'draw' };
   if (hash.startsWith('item/')) return { view: 'item', id: hash.slice('item/'.length) };
   return { view: 'draw' };
 }
@@ -297,7 +319,7 @@ function parseHash() {
 function route() {
   if (!state.workConfig) return;
   // 抽選中に戻る操作などで画面が変わらないようにする
-  if (state.phase === 'drawing' || state.phase === 'stopping') {
+  if (isBusy()) {
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     return;
   }
@@ -309,7 +331,8 @@ function route() {
   if (view === previousView && (view !== 'item' || item === state.currentItem)) return;
   state.currentItem = item;
 
-  const isListLike = (name) => name === 'list' || name === 'history';
+  // 詳細を開ける画面（戻ったときにスクロール位置を戻す）
+  const isListLike = (name) => name === 'list' || name === 'history' || name === 'party';
   if (isListLike(previousView)) state.scrollByView[previousView] = window.scrollY;
   if (isListLike(view)) state.lastListView = view;
 
@@ -319,9 +342,15 @@ function route() {
   elements.listView.hidden = view !== 'list';
   elements.historyView.hidden = view !== 'history';
   elements.itemView.hidden = view !== 'item';
+  elements.partyView.hidden = view !== 'party';
   elements.actionBar.hidden = view !== 'draw';
-  elements.viewSwitchButton.textContent = view === 'draw' ? '一覧' : '抽選';
-  elements.viewSwitchButton.href = view === 'draw' ? '#list' : '#';
+  elements.partyActionBar.hidden = view !== 'party';
+  // パーティは絞り込みを使わない（候補はソフトとオプションで決まる）
+  elements.filterButton.hidden = view === 'party';
+  elements.targetCount.hidden = view === 'party';
+  const isDrawLike = view === 'draw' || view === 'party';
+  elements.viewSwitchButton.textContent = isDrawLike ? '一覧' : '抽選';
+  elements.viewSwitchButton.href = isDrawLike ? '#list' : '#';
   elements.backLink.href = `#${state.lastListView}`;
 
   if (view === 'item') {
@@ -341,12 +370,26 @@ elements.viewSwitchButton.addEventListener('click', (event) => {
     return;
   }
   // 抽選画面へ戻るときは # を消す
-  if (state.view !== 'draw') {
+  if (state.view !== 'draw' && state.view !== 'party') {
     event.preventDefault();
     history.pushState(null, '', location.pathname + location.search);
     route();
   }
 });
+
+// 1体／パーティの切り替え。抽選画面（#）へは # を消して移る
+for (const tabs of elements.modeTabs) {
+  tabs.addEventListener('click', (event) => {
+    const link = event.target.closest('a');
+    if (!link) return;
+    event.preventDefault();
+    if (link.classList.contains('isDisabled')) return;
+    const hash = link.getAttribute('href');
+    if (hash === '#' ? location.hash === '' : location.hash === hash) return;
+    history.pushState(null, '', hash === '#' ? location.pathname + location.search : hash);
+    route();
+  });
+}
 
 // 詳細の「戻る」：一覧・履歴から開いたときはブラウザの戻るを使い、スクロール位置を保つ
 elements.backLink.addEventListener('click', (event) => {
@@ -356,15 +399,19 @@ elements.backLink.addEventListener('click', (event) => {
   }
 });
 
-for (const list of [elements.itemList, elements.historyList]) {
+function handleItemLinkClicks(list) {
   list.addEventListener('click', (event) => {
     const link = event.target.closest('a.itemLink');
     if (!link) return;
     event.preventDefault();
+    // 選出中など、リンク先がまだ無い枠は開かない
+    if (!link.hasAttribute('href')) return;
     history.pushState({ fromList: true }, '', link.getAttribute('href'));
     route();
   });
 }
+handleItemLinkClicks(elements.itemList);
+handleItemLinkClicks(elements.historyList);
 
 // スクロール位置は自分で戻すので、ブラウザの自動復元は切る
 history.scrollRestoration = 'manual';
@@ -414,6 +461,23 @@ async function init() {
       },
     });
     historyView.setEntries(loadHistory(workConfig.workId));
+
+    if (workConfig.party) {
+      const partyData = await loadJson(`./works/${workConfig.workId}/${workConfig.party.dataFile}`);
+      partyView = createPartyView({
+        root: elements.partyContent,
+        button: elements.partyButton,
+        workConfig,
+        itemsById: state.itemsById,
+        partyData,
+        onBusyChange(busy) {
+          state.partyBusy = busy;
+          updateBusy();
+        },
+      });
+      handleItemLinkClicks(partyView.list);
+      for (const tabs of elements.modeTabs) tabs.hidden = false;
+    }
 
     const filters = workConfig.filters ?? [];
     const selections = loadSelections(workConfig.workId, filters, items);
