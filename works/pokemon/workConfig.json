@@ -3,7 +3,8 @@
   "title": "ポケモン",
   "party": {
     "dataFile": "party.json",
-    "size": 6
+    "size": 6,
+    "typeKey": "types"
   },
   "listFields": ["dexNo", "types"],
   "displayFields": [
