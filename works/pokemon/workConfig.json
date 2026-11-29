@@ -1,6 +1,10 @@
 {
   "workId": "pokemon",
   "title": "ポケモン",
+  "party": {
+    "dataFile": "party.json",
+    "size": 6
+  },
   "listFields": ["dexNo", "types"],
   "displayFields": [
     {
