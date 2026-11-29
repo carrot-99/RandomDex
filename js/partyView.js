@@ -1,13 +1,17 @@
 // ランダムパーティ画面
 // - ソフトとオプションを選び、「パーティを選ぶ」で6体をシルエットから1体ずつ順に決める
 // - 各枠の「引き直す」でその1体だけ選び直せる（残りの5体と同じ条件で選ぶ）
+// - タイプの表示はそのソフトの世代のタイプ（詳細画面は今のタイプ）
 // - 最後に選んだパーティと設定はブラウザに保存し、次に開いたときもそのまま表示する
 // - 枠をタップすると詳細画面を開く（app.js が itemLink のクリックを受け取る）
 
 import { preloadImage, pickRandom } from './roulette.js';
 import { renderFieldValue } from './detailView.js';
 import { resolveListFields } from './listView.js';
-import { partyCandidates, pickParty, pickMember, loadPartyState, savePartyState } from './party.js';
+import {
+  partyCandidates, partyRequirements, unmetRequirements, itemForGame, pickParty, pickReplacement,
+  loadPartyState, savePartyState,
+} from './party.js';
 
 const tickIntervalMs = 90;
 const preloadCount = 24;
@@ -17,13 +21,30 @@ const revealIntervalMs = 320;
 const rerollShuffleMs = 600;
 const finalImageTimeoutMs = 4000;
 
+// ON/OFF のオプション
 const optionDefinitions = [
   { key: 'family', label: '進化系統で1枠' },
   { key: 'finalOnly', label: '最終進化のみ' },
-  { key: 'noLegendary', label: '伝説・幻を除く' },
-  { key: 'oneStarter', label: '御三家は1体まで', startersOnly: true },
   { key: 'includeExtra', label: '追加コンテンツ', extraOnly: true },
 ];
+
+// 3択などの切り替え
+const ruleDefinitions = [
+  {
+    key: 'starterRule', label: '御三家', startersOnly: true,
+    choices: [['any', '制限なし'], ['max1', '1体まで'], ['exactly1', '必ず1体']],
+  },
+  {
+    key: 'legendRule', label: '伝説・幻',
+    choices: [['exclude', '含めない'], ['max1', '1体まで'], ['any', '制限なし']],
+  },
+];
+
+const typeRuleChoices = [['only', 'このタイプのみ'], ['required', '1体以上入れる']];
+const typeRuleHints = {
+  only: '選んだタイプのどれかを持つポケモンだけから選びます',
+  required: '選んだタイプごとに、少なくとも1体はそのタイプを入れます',
+};
 
 const timeFormat = new Intl.DateTimeFormat('ja-JP', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -61,7 +82,14 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
   let busy = false;
 
   // --- 設定 ---
-  const settingsArea = createElement('section', 'partySettings');
+  // 条件は折りたためる（パーティを選んだあとは、旅の途中で見返すときにパーティが先に見えるよう閉じておく）
+  const settingsArea = createElement('details', 'partySettings');
+  settingsArea.open = !(saved.party?.members.length);
+  const settingsSummary = createElement('summary', 'partySettingsSummary');
+  const summaryTitle = createElement('span', 'partySummaryTitle', '条件');
+  const summaryText = createElement('span', 'partySummaryText');
+  settingsSummary.append(summaryTitle, summaryText);
+  settingsArea.append(settingsSummary);
   const gameLabel = createElement('label', 'partyField');
   gameLabel.append(createElement('span', 'filterLabel', 'ソフト'));
   const gameSelect = createElement('select', 'partyGameSelect');
@@ -71,22 +99,95 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
     gameSelect.append(option);
   }
   gameLabel.append(gameSelect);
-  const optionLabel = createElement('h3', 'filterLabel', 'オプション');
+  settingsArea.append(gameLabel);
+
+  // 設定を変えたら保存して表示し直す
+  function setOption(key, value) {
+    settings.options = { ...settings.options, [key]: value };
+    saveState();
+    renderSettings();
+  }
+
+  const controls = []; // 選出中に止める部品
+
+  const optionSection = createElement('section', 'partySection');
   const optionList = createElement('div', 'filterOptions');
   const optionButtons = [];
   for (const definition of optionDefinitions) {
     const optionButton = createElement('button', 'filterChip', definition.label);
     optionButton.type = 'button';
-    optionButton.addEventListener('click', () => {
-      settings.options = { ...settings.options, [definition.key]: !settings.options[definition.key] };
-      saveState();
-      renderSettings();
-    });
+    optionButton.addEventListener('click', () => setOption(definition.key, !settings.options[definition.key]));
     optionButtons.push({ definition, button: optionButton });
+    controls.push(optionButton);
     optionList.append(optionButton);
   }
+  optionSection.append(createElement('h3', 'filterLabel', 'オプション'), optionList);
+  settingsArea.append(optionSection);
+
+  // 切り替え（いずれか1つを選ぶボタンの組）
+  function createToggle(label, choices, onSelect) {
+    const toggle = createElement('div', 'matchToggle');
+    toggle.setAttribute('role', 'group');
+    toggle.setAttribute('aria-label', label);
+    const buttons = choices.map(([value, text]) => {
+      const choiceButton = createElement('button', 'matchToggleButton', text);
+      choiceButton.type = 'button';
+      choiceButton.addEventListener('click', () => onSelect(value));
+      controls.push(choiceButton);
+      toggle.append(choiceButton);
+      return { value, button: choiceButton };
+    });
+    const render = (current) => {
+      for (const { value, button: choiceButton } of buttons) {
+        choiceButton.classList.toggle('isSelected', value === current);
+        choiceButton.setAttribute('aria-pressed', String(value === current));
+      }
+    };
+    return { toggle, render };
+  }
+
+  const ruleRows = [];
+  for (const definition of ruleDefinitions) {
+    const row = createElement('div', 'partyRuleRow');
+    const { toggle, render } = createToggle(definition.label, definition.choices, (value) => setOption(definition.key, value));
+    row.append(createElement('h3', 'filterLabel', definition.label), toggle);
+    ruleRows.push({ definition, row, render });
+    settingsArea.append(row);
+  }
+
+  // タイプ
+  const typeField = (workConfig.displayFields ?? []).find((field) => field.key === (workConfig.party?.typeKey ?? 'types'));
+  const typeColors = typeField?.colors ?? {};
+  const typeSection = createElement('section', 'partySection');
+  const typeHeader = createElement('div', 'filterSectionHeader');
+  const typeToggle = createToggle('タイプの指定方法', typeRuleChoices, (value) => setOption('typeRule', value));
+  typeHeader.append(createElement('h3', 'filterLabel', 'タイプ'), typeToggle.toggle);
+  const typeHint = createElement('p', 'partyHint');
+  const typeList = createElement('div', 'filterOptions');
+  const typeButtons = Object.keys(typeColors).map((type) => {
+    const typeButton = createElement('button', 'filterChip partyTypeChip', type);
+    typeButton.type = 'button';
+    typeButton.style.setProperty('--chipColor', typeColors[type]);
+    typeButton.addEventListener('click', () => {
+      const types = new Set(settings.options.types);
+      if (types.has(type)) types.delete(type);
+      else types.add(type);
+      // 選んだ順ではなく、タイプの並び順で持つ
+      setOption('types', Object.keys(typeColors).filter((value) => types.has(value)));
+    });
+    controls.push(typeButton);
+    typeList.append(typeButton);
+    return { type, button: typeButton };
+  });
+  const typeClearButton = createElement('button', 'textButton partyTypeClear', 'タイプの指定をクリア');
+  typeClearButton.type = 'button';
+  typeClearButton.addEventListener('click', () => setOption('types', []));
+  controls.push(typeClearButton);
+  typeSection.append(typeHeader, typeHint, typeList, typeClearButton);
+  if (typeButtons.length) settingsArea.append(typeSection);
+
   const candidateCount = createElement('p', 'partyCandidateCount');
-  settingsArea.append(gameLabel, optionLabel, optionList, candidateCount);
+  settingsArea.append(candidateCount);
 
   // --- パーティ ---
   const partyHeader = createElement('div', 'partyHeader');
@@ -112,21 +213,48 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
     return game ? partyCandidates({ game, options, itemsById, species }) : [];
   }
 
+  // パーティのメンバー（そのソフトの世代のタイプにした item）
+  function membersOf(currentParty) {
+    const game = currentParty ? gamesById.get(currentParty.gameId) : null;
+    if (!game) return [];
+    return currentParty.members.map((id) => itemsById.get(id)).filter(Boolean).map((item) => itemForGame(item, game, species));
+  }
+
   function renderSettings() {
     const game = gamesById.get(settings.gameId);
     gameSelect.value = settings.gameId;
+    const { options } = settings;
     for (const { definition, button: optionButton } of optionButtons) {
-      const visible = (!definition.extraOnly || Boolean(game.extra)) && (!definition.startersOnly || Boolean(game.starters));
-      optionButton.hidden = !visible;
+      optionButton.hidden = definition.extraOnly && !game.extra;
       if (definition.extraOnly && game.extra) optionButton.textContent = `${definition.label}（${game.extra.label}）`;
-      const selected = Boolean(settings.options[definition.key]);
+      const selected = Boolean(options[definition.key]);
       optionButton.classList.toggle('isSelected', selected);
       optionButton.setAttribute('aria-pressed', String(selected));
     }
-    const count = candidatesFor(settings.gameId, settings.options).length;
-    const extraText = settings.options.includeExtra && game.extra ? `＋${game.extra.label}` : '';
-    candidateCount.textContent = `候補 ${count}匹（${game.dexLabel}${extraText}）`;
-    candidateCount.classList.toggle('isZero', count === 0);
+    for (const { definition, row, render } of ruleRows) {
+      row.hidden = definition.startersOnly && !game.starters;
+      render(options[definition.key]);
+    }
+    typeToggle.render(options.typeRule);
+    typeHint.textContent = typeRuleHints[options.typeRule];
+    for (const { type, button: typeButton } of typeButtons) {
+      const selected = options.types.includes(type);
+      typeButton.classList.toggle('isSelected', selected);
+      typeButton.setAttribute('aria-pressed', String(selected));
+    }
+    typeClearButton.hidden = options.types.length === 0;
+
+    const candidates = candidatesFor(settings.gameId, options);
+    const extraText = options.includeExtra && game.extra ? `＋${game.extra.label}` : '';
+    let countText = `候補 ${candidates.length}匹（${game.dexLabel}${extraText}）`;
+    // 候補の中に1体もいない「必ず入れる」条件は、先に知らせる
+    const impossible = partyRequirements({ game, options, species })
+      .filter((requirement) => !candidates.some((item) => requirement.test(item)));
+    if (impossible.length) countText += `。${impossible.map((requirement) => requirement.label).join('・')}は候補にいません`;
+    if (options.typeRule === 'required' && options.types.length > size) countText += `。タイプは${size}つまでしか満たせません`;
+    candidateCount.textContent = countText;
+    summaryText.textContent = `${game.name}・候補${candidates.length}匹`;
+    candidateCount.classList.toggle('isZero', candidates.length === 0 || impossible.length > 0);
     updateButton();
   }
 
@@ -139,7 +267,7 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
   function setBusy(value) {
     busy = value;
     gameSelect.disabled = value;
-    for (const { button: optionButton } of optionButtons) optionButton.disabled = value;
+    for (const control of controls) control.disabled = value;
     for (const rerollButton of list.querySelectorAll('.partyReroll')) rerollButton.disabled = value;
     list.classList.toggle('isBusy', value);
     updateButton();
@@ -224,8 +352,20 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
 
   let slots = [];
 
+  function renderNote(members) {
+    const game = party ? gamesById.get(party.gameId) : null;
+    const messages = [];
+    if (members.length && members.length < size) messages.push(`条件に合う候補が足りないため、${members.length}体だけ選びました`);
+    if (game && members.length) {
+      const unmet = unmetRequirements(partyRequirements({ game, options: party.options, species }), members);
+      if (unmet.length) messages.push(`満たせなかった条件：${unmet.map((requirement) => requirement.label).join('、')}`);
+    }
+    note.textContent = messages.join('。');
+    note.hidden = messages.length === 0;
+  }
+
   function renderParty() {
-    const members = party ? party.members.map((id) => itemsById.get(id)).filter(Boolean) : [];
+    const members = membersOf(party);
     const game = party ? gamesById.get(party.gameId) : null;
     partyHeader.hidden = members.length === 0;
     partyTitle.textContent = game ? `${game.name}のパーティ` : '';
@@ -236,8 +376,7 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
     if (members.length === 0) {
       list.append(createElement('li', 'itemRowEmpty partyEmpty', 'ソフトとオプションを選んで、下のボタンを押してください'));
     }
-    note.textContent = members.length && members.length < size ? `条件に合う候補が足りないため、${members.length}体だけ選びました` : '';
-    note.hidden = !note.textContent;
+    renderNote(members);
     updateButton();
   }
 
@@ -270,9 +409,9 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
     const candidates = candidatesFor(settings.gameId, options);
     if (candidates.length === 0) return;
     setBusy(true);
-    const members = pickParty({ candidates, options, species, starters: gamesById.get(settings.gameId).starters, size });
-    const finalImages = members.map((item) => preloadImage(item.images?.[0]?.url, finalImageTimeoutMs));
     const game = gamesById.get(settings.gameId);
+    const { members } = pickParty({ candidates, options, game, species, size });
+    const finalImages = members.map((item) => preloadImage(item.images?.[0]?.url, finalImageTimeoutMs));
 
     partyHeader.hidden = false;
     partyTitle.textContent = `${game.name}のパーティ`;
@@ -303,9 +442,10 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
     if (busy || !party) return;
     const game = gamesById.get(party.gameId);
     const candidates = game ? partyCandidates({ game, options: party.options, itemsById, species }) : [];
-    const current = itemsById.get(party.members[index]);
-    const others = party.members.filter((_, i) => i !== index).map((id) => itemsById.get(id)).filter(Boolean);
-    const item = pickMember({ candidates, members: others, options: party.options, species, starters: game?.starters, avoid: current });
+    const members = membersOf(party);
+    const current = members[index];
+    const others = members.filter((_, i) => i !== index);
+    const item = game ? pickReplacement({ candidates, others, current, options: party.options, game, species }) : null;
     if (!item) return;
     setBusy(true);
     const finalImage = preloadImage(item.images?.[0]?.url, finalImageTimeoutMs);
@@ -317,6 +457,7 @@ export function createPartyView({ root, button, workConfig, itemsById, partyData
     showMember(slot, item, url, index);
     party = { ...party, members: party.members.map((id, i) => (i === index ? item.id : id)), at: Date.now() };
     partyMeta.textContent = `${timeFormat.format(new Date(party.at))} に選出`;
+    renderNote(membersOf(party));
     saveState();
     setBusy(false);
   }

@@ -997,3 +997,67 @@ body.isSheetOpen { overflow: hidden; }
 .partyNote[hidden] { display: none; }
 
 .partyButton { letter-spacing: 0.04em; }
+
+/* パーティの設定：オプション・御三家・伝説・タイプ */
+.partySection { margin-top: 16px; }
+
+.partySection[hidden], .partyRuleRow[hidden] { display: none; }
+
+.partyRuleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.partyRuleRow .filterLabel, .partySection .filterSectionHeader .filterLabel { margin: 0; }
+
+.partyRuleRow .matchToggleButton:disabled,
+.partySection .matchToggleButton:disabled { opacity: 0.5; cursor: default; }
+
+.partyHint {
+  margin: 0 0 8px;
+  color: var(--colorMuted);
+  font-size: 0.75rem;
+}
+
+.partyTypeChip {
+  min-width: 5.2em;
+  padding: 6px 10px;
+}
+
+.partyTypeClear { margin-top: 6px; }
+
+.partySettingsSummary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: -4px 0;
+  padding: 4px 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.partySettingsSummary::-webkit-details-marker { display: none; }
+
+.partySettingsSummary::after {
+  content: "▾";
+  margin-left: auto;
+  color: var(--colorMuted);
+}
+
+.partySettings[open] > .partySettingsSummary { margin-bottom: 12px; }
+
+.partySettings[open] > .partySettingsSummary::after { content: "▴"; }
+
+.partySummaryTitle { font-weight: 700; }
+
+.partySummaryText {
+  min-width: 0;
+  color: var(--colorMuted);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

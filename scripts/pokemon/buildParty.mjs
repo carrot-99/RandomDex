@@ -7,11 +7,12 @@
 // 取得結果は scripts/pokemon/.cache/ に保存する（コミットしない）。
 //
 // party.json の形
-//   games[]  : { id, name, dexLabel, entries: [itemId...], starters?: [[図鑑No...]], extra?: { label, entries } }
+//   games[]  : { id, name, generation, dexLabel, entries: [itemId...], starters?: [[図鑑No...]], extra?: { label, entries } }
 //              entries は地方図鑑の並び順。extra は追加コンテンツの図鑑（本編に無い分だけ）
 //              starters は御三家の組
-//   species  : { <図鑑No>: { family, from?, legendary?, mythical? } }
+//   species  : { <図鑑No>: { family, from?, legendary?, mythical?, pastTypes? } }
 //              family は進化系統（evolution-chain の id）、from は進化前の図鑑No
+//              pastTypes は昔のタイプ [{ untilGen, types }]（例：ピッピは第5世代まで ノーマル）。既定の姿のみ
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -38,36 +39,36 @@ const requestIntervalMs = useMirror ? 10 : 60;
 // ---------------------------------------------------------------------------
 
 const gameList = [
-  { id: 'red-green', name: '赤・緑', dexLabel: 'カントー図鑑', dexes: ['kanto'], starters: [[1, 4, 7]] },
-  { id: 'blue', name: '青', dexLabel: 'カントー図鑑', dexes: ['kanto'], starters: [[1, 4, 7]] },
-  { id: 'yellow', name: 'ピカチュウ', dexLabel: 'カントー図鑑', dexes: ['kanto'] },
-  { id: 'gold-silver', name: '金・銀', dexLabel: 'ジョウト図鑑', dexes: ['original-johto'], starters: [[152, 155, 158]] },
-  { id: 'crystal', name: 'クリスタル', dexLabel: 'ジョウト図鑑', dexes: ['original-johto'], starters: [[152, 155, 158]] },
-  { id: 'ruby-sapphire', name: 'ルビー・サファイア', dexLabel: 'ホウエン図鑑', dexes: ['hoenn'], starters: [[252, 255, 258]] },
-  { id: 'firered-leafgreen', name: 'ファイアレッド・リーフグリーン', dexLabel: 'カントー図鑑', dexes: ['kanto'], starters: [[1, 4, 7]] },
-  { id: 'emerald', name: 'エメラルド', dexLabel: 'ホウエン図鑑', dexes: ['hoenn'], starters: [[252, 255, 258]] },
-  { id: 'diamond-pearl', name: 'ダイヤモンド・パール', dexLabel: 'シンオウ図鑑', dexes: ['original-sinnoh'], starters: [[387, 390, 393]] },
-  { id: 'platinum', name: 'プラチナ', dexLabel: 'シンオウ図鑑', dexes: ['extended-sinnoh'], starters: [[387, 390, 393]] },
-  { id: 'heartgold-soulsilver', name: 'ハートゴールド・ソウルシルバー', dexLabel: 'ジョウト図鑑', dexes: ['updated-johto'], starters: [[152, 155, 158]] },
-  { id: 'black-white', name: 'ブラック・ホワイト', dexLabel: 'イッシュ図鑑', dexes: ['original-unova'], starters: [[495, 498, 501]] },
-  { id: 'black-2-white-2', name: 'ブラック2・ホワイト2', dexLabel: 'イッシュ図鑑', dexes: ['updated-unova'], starters: [[495, 498, 501]] },
-  { id: 'x-y', name: 'X・Y', dexLabel: 'カロス図鑑（セントラル・コースト・マウンテン）', dexes: ['kalos-central', 'kalos-coastal', 'kalos-mountain'], starters: [[650, 653, 656], [1, 4, 7]] },
-  { id: 'omega-ruby-alpha-sapphire', name: 'オメガルビー・アルファサファイア', dexLabel: 'ホウエン図鑑', dexes: ['updated-hoenn'], starters: [[252, 255, 258]] },
-  { id: 'sun-moon', name: 'サン・ムーン', dexLabel: 'アローラ図鑑', dexes: ['original-alola'], starters: [[722, 725, 728]], regionalForm: 'alola' },
-  { id: 'ultra-sun-ultra-moon', name: 'ウルトラサン・ウルトラムーン', dexLabel: 'アローラ図鑑', dexes: ['updated-alola'], starters: [[722, 725, 728]], regionalForm: 'alola' },
-  { id: 'lets-go', name: "Let's Go! ピカチュウ・Let's Go! イーブイ", dexLabel: 'カントー図鑑', dexes: ['letsgo-kanto'] },
+  { id: 'red-green', name: '赤・緑', generation: 1, dexLabel: 'カントー図鑑', dexes: ['kanto'], starters: [[1, 4, 7]] },
+  { id: 'blue', name: '青', generation: 1, dexLabel: 'カントー図鑑', dexes: ['kanto'], starters: [[1, 4, 7]] },
+  { id: 'yellow', name: 'ピカチュウ', generation: 1, dexLabel: 'カントー図鑑', dexes: ['kanto'] },
+  { id: 'gold-silver', name: '金・銀', generation: 2, dexLabel: 'ジョウト図鑑', dexes: ['original-johto'], starters: [[152, 155, 158]] },
+  { id: 'crystal', name: 'クリスタル', generation: 2, dexLabel: 'ジョウト図鑑', dexes: ['original-johto'], starters: [[152, 155, 158]] },
+  { id: 'ruby-sapphire', name: 'ルビー・サファイア', generation: 3, dexLabel: 'ホウエン図鑑', dexes: ['hoenn'], starters: [[252, 255, 258]] },
+  { id: 'firered-leafgreen', name: 'ファイアレッド・リーフグリーン', generation: 3, dexLabel: 'カントー図鑑', dexes: ['kanto'], starters: [[1, 4, 7]] },
+  { id: 'emerald', name: 'エメラルド', generation: 3, dexLabel: 'ホウエン図鑑', dexes: ['hoenn'], starters: [[252, 255, 258]] },
+  { id: 'diamond-pearl', name: 'ダイヤモンド・パール', generation: 4, dexLabel: 'シンオウ図鑑', dexes: ['original-sinnoh'], starters: [[387, 390, 393]] },
+  { id: 'platinum', name: 'プラチナ', generation: 4, dexLabel: 'シンオウ図鑑', dexes: ['extended-sinnoh'], starters: [[387, 390, 393]] },
+  { id: 'heartgold-soulsilver', name: 'ハートゴールド・ソウルシルバー', generation: 4, dexLabel: 'ジョウト図鑑', dexes: ['updated-johto'], starters: [[152, 155, 158]] },
+  { id: 'black-white', name: 'ブラック・ホワイト', generation: 5, dexLabel: 'イッシュ図鑑', dexes: ['original-unova'], starters: [[495, 498, 501]] },
+  { id: 'black-2-white-2', name: 'ブラック2・ホワイト2', generation: 5, dexLabel: 'イッシュ図鑑', dexes: ['updated-unova'], starters: [[495, 498, 501]] },
+  { id: 'x-y', name: 'X・Y', generation: 6, dexLabel: 'カロス図鑑（セントラル・コースト・マウンテン）', dexes: ['kalos-central', 'kalos-coastal', 'kalos-mountain'], starters: [[650, 653, 656], [1, 4, 7]] },
+  { id: 'omega-ruby-alpha-sapphire', name: 'オメガルビー・アルファサファイア', generation: 6, dexLabel: 'ホウエン図鑑', dexes: ['updated-hoenn'], starters: [[252, 255, 258]] },
+  { id: 'sun-moon', name: 'サン・ムーン', generation: 7, dexLabel: 'アローラ図鑑', dexes: ['original-alola'], starters: [[722, 725, 728]], regionalForm: 'alola' },
+  { id: 'ultra-sun-ultra-moon', name: 'ウルトラサン・ウルトラムーン', generation: 7, dexLabel: 'アローラ図鑑', dexes: ['updated-alola'], starters: [[722, 725, 728]], regionalForm: 'alola' },
+  { id: 'lets-go', name: "Let's Go! ピカチュウ・Let's Go! イーブイ", generation: 7, dexLabel: 'カントー図鑑', dexes: ['letsgo-kanto'] },
   {
-    id: 'sword-shield', name: 'ソード・シールド', dexLabel: 'ガラル図鑑', dexes: ['galar'], starters: [[810, 813, 816]], regionalForm: 'galar',
+    id: 'sword-shield', name: 'ソード・シールド', generation: 8, dexLabel: 'ガラル図鑑', dexes: ['galar'], starters: [[810, 813, 816]], regionalForm: 'galar',
     extra: { label: '鎧の孤島・冠の雪原', dexes: ['isle-of-armor', 'crown-tundra'] },
   },
-  { id: 'brilliant-diamond-shining-pearl', name: 'ブリリアントダイヤモンド・シャイニングパール', dexLabel: 'シンオウ図鑑', dexes: ['original-sinnoh'], starters: [[387, 390, 393]] },
-  { id: 'legends-arceus', name: 'Pokémon LEGENDS アルセウス', dexLabel: 'ヒスイ図鑑', dexes: ['hisui'], starters: [[722, 155, 501]], regionalForm: 'hisui' },
+  { id: 'brilliant-diamond-shining-pearl', name: 'ブリリアントダイヤモンド・シャイニングパール', generation: 8, dexLabel: 'シンオウ図鑑', dexes: ['original-sinnoh'], starters: [[387, 390, 393]] },
+  { id: 'legends-arceus', name: 'Pokémon LEGENDS アルセウス', generation: 8, dexLabel: 'ヒスイ図鑑', dexes: ['hisui'], starters: [[722, 155, 501]], regionalForm: 'hisui' },
   {
-    id: 'scarlet-violet', name: 'スカーレット・バイオレット', dexLabel: 'パルデア図鑑', dexes: ['paldea'], starters: [[906, 909, 912]], regionalForm: 'paldea',
+    id: 'scarlet-violet', name: 'スカーレット・バイオレット', generation: 9, dexLabel: 'パルデア図鑑', dexes: ['paldea'], starters: [[906, 909, 912]], regionalForm: 'paldea',
     extra: { label: '碧の仮面・藍の円盤', dexes: ['kitakami', 'blueberry'] },
   },
   {
-    id: 'legends-za', name: 'Pokémon LEGENDS Z-A', dexLabel: 'ミアレ図鑑', dexes: ['lumiose-city'], starters: [[152, 498, 158]],
+    id: 'legends-za', name: 'Pokémon LEGENDS Z-A', generation: 9, dexLabel: 'ミアレ図鑑', dexes: ['lumiose-city'], starters: [[152, 498, 158]],
     extra: { label: 'M次元ラッシュ', dexes: ['hyperspace'] },
   },
 ];
@@ -125,6 +126,12 @@ async function api(ref) {
   throw lastError;
 }
 
+const typeNameJa = {
+  normal: 'ノーマル', fire: 'ほのお', water: 'みず', electric: 'でんき', grass: 'くさ', ice: 'こおり',
+  fighting: 'かくとう', poison: 'どく', ground: 'じめん', flying: 'ひこう', psychic: 'エスパー', bug: 'むし',
+  rock: 'いわ', ghost: 'ゴースト', dragon: 'ドラゴン', dark: 'あく', steel: 'はがね', fairy: 'フェアリー',
+};
+
 const idOf = (url) => Number(url.match(/(\d+)\/?$/)[1]);
 const pad4 = (number) => String(number).padStart(4, '0');
 
@@ -178,6 +185,7 @@ async function main() {
     const entry = {
       id: game.id,
       name: game.name,
+      generation: game.generation,
       dexLabel: game.dexLabel,
       entries: dexNos.map((dexNo) => itemIdFor(dexNo, game.regionalForm)).filter(Boolean),
     };
@@ -192,7 +200,7 @@ async function main() {
     console.log(`  ${game.name}: ${entry.entries.length}匹${entry.extra ? ` ＋追加 ${entry.extra.entries.length}匹` : ''}`);
   }
 
-  console.log(`種族 ${usedDexNos.size} 件の進化・伝説情報を取得中…`);
+  console.log(`種族 ${usedDexNos.size} 件の進化・伝説・昔のタイプを取得中…`);
   const species = {};
   for (const dexNo of [...usedDexNos].sort((a, b) => a - b)) {
     const data = await api(`/api/v2/pokemon-species/${dexNo}/`);
@@ -200,6 +208,16 @@ async function main() {
     if (data.evolves_from_species) info.from = idOf(data.evolves_from_species.url);
     if (data.is_legendary) info.legendary = true;
     if (data.is_mythical) info.mythical = true;
+    const defaultVariety = data.varieties.find((variety) => variety.is_default);
+    const pokemon = defaultVariety ? await api(defaultVariety.pokemon.url) : null;
+    if (pokemon?.past_types?.length) {
+      info.pastTypes = pokemon.past_types
+        .map((past) => ({
+          untilGen: idOf(past.generation.url),
+          types: [...past.types].sort((a, b) => a.slot - b.slot).map((entry) => typeNameJa[entry.type.name] ?? entry.type.name),
+        }))
+        .sort((a, b) => a.untilGen - b.untilGen);
+    }
     species[dexNo] = info;
   }
 
